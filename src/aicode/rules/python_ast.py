@@ -10,6 +10,8 @@ from aicode.rules.registry import RULES
 _CONTROL_FLOW_NODES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith)
 _TERMINAL_NODES = (ast.Return, ast.Raise, ast.Break, ast.Continue)
 _SQL_METHODS = frozenset({"execute", "executemany", "executescript", "raw"})
+_SQL_KEYWORDS = ("select ", "insert ", "update ", "delete ", "drop ", "alter ", "create ", "replace ", "merge ", "truncate ", "pragma ")
+_DB_RECEIVER_HINTS = ("cursor", "cur", "db", "conn", "session", "engine", "sqlite", "sql", "tx", "dao", "repo")
 _HTTP_CLIENTS = frozenset({"requests", "httpx"})
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options", "request"})
 
@@ -40,6 +42,7 @@ def _make_finding(
         column=max(1, col + 1),
         snippet=_get_snippet(lines, line),
         fixable=rule.fixable,
+        confidence=rule.confidence,
     )
 
 
@@ -54,15 +57,35 @@ def _call_name(node: ast.Call) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _is_dynamic_sql_expr(expr: ast.expr) -> bool:
+def _extract_string_fragments(expr: ast.expr) -> list[str]:
+    fragments: list[str] = []
+    for node in ast.walk(expr):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            fragments.append(node.value)
+    return fragments
+
+
+def _is_dynamic_sql_expr(expr: ast.expr, owner: str | None = None) -> bool:
+    is_dynamic = False
     if isinstance(expr, ast.JoinedStr):
+        is_dynamic = any(
+            isinstance(v, ast.FormattedValue) and not isinstance(v.value, ast.Constant)
+            for v in expr.values
+        )
+    elif isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Mod, ast.Add)):
+        has_str = any(isinstance(n, ast.Constant) and isinstance(n.value, str) for n in ast.walk(expr))
+        is_dynamic = has_str
+    elif isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
+        is_dynamic = expr.func.attr == "format"
+
+    if not is_dynamic:
+        return False
+
+    text_lower = " ".join(_extract_string_fragments(expr)).lower()
+    if any(kw in text_lower for kw in _SQL_KEYWORDS):
         return True
-    if isinstance(expr, ast.BinOp) and isinstance(expr.op, (ast.Mod, ast.Add)):
-        return True
-    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Attribute):
-        if expr.func.attr == "format":
-            return True
-    return False
+    owner_lower = (owner or "").lower()
+    return any(hint in owner_lower for hint in _DB_RECEIVER_HINTS)
 
 
 def _has_keyword(call: ast.Call, name: str, expected_bool: bool | None = None) -> bool:
@@ -316,7 +339,7 @@ class _PythonAstVisitor(ast.NodeVisitor):
 
         # PY-SEC-005: SQL injection via .execute(...) with dynamic string formatting
         if name in _SQL_METHODS and node.args:
-            if _is_dynamic_sql_expr(node.args[0]):
+            if _is_dynamic_sql_expr(node.args[0], owner=owner):
                 self.findings.append(
                     _make_finding("PY-SEC-005", self.file_path, node.lineno, node.col_offset, self.lines)
                 )
@@ -425,12 +448,18 @@ def _find_unused_imports(tree: ast.Module, file_path: str, lines: list[str]) -> 
     return findings
 
 
-def scan_python_ast(file_path: str, source: str, lines: list[str]) -> list[Finding]:
-    """Run Python AST rules on source text."""
-    try:
-        tree = ast.parse(source, filename=file_path)
-    except SyntaxError:
-        return []
+def scan_python_ast(
+    file_path: str,
+    source: str,
+    lines: list[str],
+    tree: ast.Module | None = None,
+) -> list[Finding]:
+    """Run Python AST rules on source text (reusing a pre-parsed AST when provided)."""
+    if tree is None:
+        try:
+            tree = ast.parse(source, filename=file_path)
+        except SyntaxError:
+            return []
 
     visitor = _PythonAstVisitor(file_path, lines)
     visitor.visit(tree)

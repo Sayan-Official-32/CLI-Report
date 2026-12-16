@@ -36,6 +36,15 @@ def _load_aicodeignore(root: Path) -> list[str]:
     return patterns
 
 
+def _is_supported_file(file_path: Path) -> bool:
+    name = file_path.name
+    if name == "Dockerfile" or name.startswith("Dockerfile."):
+        return True
+    if name.startswith("requirements") and name.endswith(".txt"):
+        return True
+    return file_path.suffix.lower() in SUPPORTED_EXTENSIONS
+
+
 def _matches_any(rel_posix: str, name: str, patterns: list[str]) -> bool:
     for pattern in patterns:
         clean = pattern.rstrip("/")
@@ -96,7 +105,7 @@ def walk_project(
                 skipped += 1
                 continue
 
-            if file_path.suffix.lower() not in SUPPORTED_EXTENSIONS:
+            if not _is_supported_file(file_path):
                 skipped += 1
                 continue
 

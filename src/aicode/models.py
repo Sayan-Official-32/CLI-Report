@@ -73,6 +73,7 @@ class RuleInfo:
     impact: str
     fix_hint: str
     fixable: bool = False
+    confidence: str = "high"
 
 
 @dataclass
@@ -114,6 +115,8 @@ class Finding:
     snippet: str = ""
     fixable: bool = False
     fixed: bool = False
+    confidence: str = "high"
+    evidence: dict[str, Any] | None = None
     explanation: Explanation | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,6 +125,7 @@ class Finding:
             "rule_name": self.rule_name,
             "category": self.category.value,
             "severity": self.severity.value,
+            "confidence": self.confidence,
             "message": self.message,
             "file_path": self.file_path,
             "line": self.line,
@@ -130,6 +134,8 @@ class Finding:
             "fixable": self.fixable,
             "fixed": self.fixed,
         }
+        if self.evidence:
+            data["evidence"] = self.evidence
         if self.explanation is not None:
             data["explanation"] = self.explanation.to_dict()
         return data

@@ -83,6 +83,8 @@ class ScanConfig:
     fix: bool = False
     dry_run: bool = False
     excludes: list[str] = field(default_factory=list)
+    changed_only: bool = False
+    staged_only: bool = False
     output_format: str = "terminal"
     output_path: Path | None = None
     html_path: Path | None = None

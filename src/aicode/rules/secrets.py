@@ -1,7 +1,8 @@
-"""Hardcoded secret detection and redaction."""
+"""Hardcoded secret detection (regex patterns + Shannon entropy) and redaction."""
 
 from __future__ import annotations
 
+import math
 import re
 
 from aicode.models import Finding
@@ -43,14 +44,42 @@ _GENERIC_ASSIGNMENT_RE = re.compile(
     r"""\s*[:=]\s*(['"])([^'"\r\n]{8,})\1"""
 )
 
+_ENTROPY_CONTEXT_RE = re.compile(
+    r"""(?i)(?:\b[a-z0-9_]*(?:token|secret|auth|bearer|credential|signing|jwt|x-api-key|key)\b\s*[:=]\s*['"]([^'"\s]{20,})['"]|\bBearer\s+([A-Za-z0-9._~+/=-]{20,}))"""
+)
+
+
+def _shannon_entropy(text: str) -> float:
+    if not text:
+        return 0.0
+    counts: dict[str, int] = {}
+    for ch in text:
+        counts[ch] = counts.get(ch, 0) + 1
+    length = len(text)
+    return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
 
 def _is_placeholder(value: str) -> bool:
     lowered = value.strip().lower()
     if not lowered or "${" in lowered or "{{" in lowered or lowered.startswith("$"):
         return True
-    if len(set(lowered)) <= 2:  # e.g., "aaaaaaaa" or "********"
+    if len(set(lowered)) <= 2:
         return True
     return any(marker in lowered for marker in _PLACEHOLDER_MARKERS)
+
+
+def _looks_like_high_entropy_secret(value: str) -> bool:
+    if _is_placeholder(value) or value.startswith(("http://", "https://", "/")):
+        return False
+    classes = sum(
+        [
+            any(c.islower() for c in value),
+            any(c.isupper() for c in value),
+            any(c.isdigit() for c in value),
+            any(c in "_-+/=." for c in value),
+        ]
+    )
+    return classes >= 3 and _shannon_entropy(value) >= 4.0
 
 
 def redact_secret_text(text: str) -> str:
@@ -62,11 +91,15 @@ def redact_secret_text(text: str) -> str:
         lambda m: m.group(0).replace(m.group(2), "<REDACTED_SECRET>"),
         redacted,
     )
+    redacted = _ENTROPY_CONTEXT_RE.sub(
+        lambda m: m.group(0).replace(m.group(1) or m.group(2), "<REDACTED_SECRET>"),
+        redacted,
+    )
     return redacted
 
 
 def scan_secrets(file_path: str, lines: list[str]) -> list[Finding]:
-    """Scan lines of text for hardcoded secrets."""
+    """Scan lines of text for hardcoded secrets and high-entropy credentials."""
     findings: list[Finding] = []
 
     for line_no, raw_line in enumerate(lines, start=1):
@@ -91,6 +124,7 @@ def scan_secrets(file_path: str, lines: list[str]) -> list[Finding]:
                         column=match.start(1) + 1,
                         snippet=redact_secret_text(raw_line.rstrip()),
                         fixable=rule.fixable,
+                        confidence=rule.confidence,
                     )
                 )
                 matched_specific = True
@@ -116,6 +150,29 @@ def scan_secrets(file_path: str, lines: list[str]) -> list[Finding]:
                         column=assign_match.start() + 1,
                         snippet=redact_secret_text(raw_line.rstrip()),
                         fixable=rule.fixable,
+                        confidence=rule.confidence,
+                    )
+                )
+                continue
+
+        entropy_match = _ENTROPY_CONTEXT_RE.search(raw_line)
+        if entropy_match:
+            candidate = entropy_match.group(1) or entropy_match.group(2) or ""
+            if _looks_like_high_entropy_secret(candidate):
+                rule = RULES["SEC-007"]
+                findings.append(
+                    Finding(
+                        rule_id=rule.rule_id,
+                        rule_name=rule.name,
+                        category=rule.category,
+                        severity=rule.severity,
+                        message=rule.description,
+                        file_path=file_path,
+                        line=line_no,
+                        column=entropy_match.start() + 1,
+                        snippet=redact_secret_text(raw_line.rstrip()),
+                        fixable=rule.fixable,
+                        confidence=rule.confidence,
                     )
                 )
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 from aicode import __version__
@@ -18,7 +19,13 @@ from aicode.config import (
 )
 from aicode.models import Severity
 from aicode.progress import TerminalProgress
-from aicode.reporters import format_html_report, format_json_report, format_terminal_report
+from aicode.reporters import (
+    format_command_summary,
+    format_execution_summary,
+    format_html_report,
+    format_json_report,
+    format_terminal_report,
+)
 from aicode.rules import list_rules
 from aicode.scanner import run_scan
 
@@ -146,6 +153,16 @@ def _add_scan_arguments(parser: argparse.ArgumentParser) -> None:
         help="Glob pattern or directory name to exclude (can be passed multiple times).",
     )
     parser.add_argument(
+        "--changed",
+        action="store_true",
+        help="Scan only modified or untracked files in Git.",
+    )
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="Scan only staged Git files (useful for pre-commit).",
+    )
+    parser.add_argument(
         "--format",
         choices=["terminal", "html", "json"],
         default="terminal",
@@ -234,7 +251,8 @@ def _safe_print(text: str) -> None:
         sys.stdout.buffer.write(encoded + b"\n")
 
 
-def _cmd_rules() -> int:
+def _cmd_rules(command_line: str) -> int:
+    start = time.perf_counter()
     rules = list_rules()
     print(f"Built-in rules ({len(rules)} total):\n")
     for rule in rules:
@@ -243,22 +261,25 @@ def _cmd_rules() -> int:
             f"  {rule.rule_id:<12} [{rule.severity.value.upper():<8}] "
             f"({rule.category.value:<11}) {rule.name}{fix_flag}"
         )
+    print(format_command_summary(command_line, time.perf_counter() - start, exit_code=0))
     return 0
 
 
-def _cmd_cache(action: str, cache_dir: Path) -> int:
+def _cmd_cache(action: str, cache_dir: Path, command_line: str) -> int:
+    start = time.perf_counter()
     cache = ExplanationCache(cache_dir)
     if action == "stats":
         count, path = cache.stats()
         print(f"Cache file: {path}")
         print(f"Cached explanations: {count}")
-        return 0
-    removed = cache.clear()
-    print(f"Cleared {removed} cached explanation(s) from {cache.cache_file}")
+    else:
+        removed = cache.clear()
+        print(f"Cleared {removed} cached explanation(s) from {cache.cache_file}")
+    print(format_command_summary(command_line, time.perf_counter() - start, exit_code=0))
     return 0
 
 
-def _cmd_scan(args: argparse.Namespace) -> int:
+def _cmd_scan(args: argparse.Namespace, command_line: str) -> int:
     target = Path(args.path)
     if not target.exists():
         print(f"Error: target path does not exist: {target}", file=sys.stderr)
@@ -291,6 +312,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         fix=args.fix,
         dry_run=args.dry_run,
         excludes=args.exclude,
+        changed_only=args.changed,
+        staged_only=args.staged,
         output_format=args.format,
         output_path=args.output,
         html_path=html_path,
@@ -298,6 +321,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         no_color=args.no_color,
     )
 
+    scope_label = "git staged" if config.staged_only else ("git changed" if config.changed_only else None)
     show_progress = None if not config.ci else False
     with TerminalProgress("Starting audit...", enabled=show_progress) as progress:
         result = run_scan(config, on_progress=progress.update)
@@ -308,7 +332,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         elif config.output_format == "json":
             rendered = format_json_report(result)
         else:
-            rendered = format_terminal_report(result, no_color=config.no_color, ci=config.ci)
+            rendered = format_terminal_report(
+                result,
+                no_color=config.no_color,
+                ci=config.ci,
+                command_line=command_line,
+                fail_on=config.fail_on,
+                scope_label=scope_label,
+                total_elapsed_s=progress.elapsed,
+            )
 
         if config.output_path is not None:
             progress.update("Writing report file...")
@@ -329,6 +361,19 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if config.html_path is not None and config.output_format != "html":
         print(f"HTML report written to {config.html_path} ({progress.elapsed:.1f}s)")
 
+    if config.output_path is not None and config.output_format != "terminal":
+        _safe_print(
+            format_execution_summary(
+                result,
+                command_line=command_line,
+                fail_on=config.fail_on,
+                scope_label=scope_label,
+                total_elapsed_s=progress.elapsed,
+                no_color=config.no_color,
+                ci=config.ci,
+            )
+        )
+
     return 1 if result.has_findings_at_or_above(config.fail_on) else 0
 
 
@@ -339,6 +384,7 @@ def main(argv: list[str] | None = None) -> int:
         build_parser().print_help()
         return 0
 
+    command_line = "aicode " + " ".join(raw_args)
     first = raw_args[0]
     if first not in _SUBCOMMANDS and first not in {"-h", "--help", "-V", "--version"}:
         raw_args = ["scan", *raw_args]
@@ -347,11 +393,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_args)
 
     if args.command == "rules":
-        return _cmd_rules()
+        return _cmd_rules(command_line)
     if args.command == "cache":
-        return _cmd_cache(args.cache_action, args.cache_dir)
+        return _cmd_cache(args.cache_action, args.cache_dir, command_line)
     if args.command == "scan":
-        return _cmd_scan(args)
+        return _cmd_scan(args, command_line)
 
     parser.print_help()
     return 0

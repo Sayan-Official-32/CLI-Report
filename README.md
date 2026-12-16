@@ -12,9 +12,10 @@ When you want plain-language guidance and concrete fix suggestions, you can enab
 
 1. **Local-first & private by default**: Static analysis runs 100% locally. Cloud AI is never called unless you explicitly pass `--provider claude`.
 2. **Rules detect, AI explains**: Static AST and pattern rules do the detection; Claude only explains findings in 3 parts (*Explanation*, *Why it matters*, *How to fix*).
-3. **Minimal payload**: When `--provider claude` is used, only the rule name, severity, short description, relative file + line number, and the triggering snippet (with detected secrets redacted) are sent — never your whole repository.
-4. **Resilient**: If `ANTHROPIC_API_KEY` is missing or the network is unavailable, `aicode` falls back gracefully to built-in local explanations and never crashes.
-5. **Cached & cost-controlled**: Responses are cached in `.aicode_cache/explanations.json` and capped per run via `--max-ai-findings`.
+3. **High-signal reporting**: Findings include `confidence` levels (`high`, `medium`, `low`), deduplicate overlapping taint/sink alerts with correlated rule evidence, and use token/AST-safe auto-fixing (`--fix`) that preserves strings and inline comments.
+4. **Minimal payload**: When `--provider claude` is used, only the rule name, severity, short description, relative file + line number, and the triggering snippet (with detected secrets redacted) are sent — never your whole repository.
+5. **Resilient**: If `ANTHROPIC_API_KEY` is missing or the network is unavailable, `aicode` falls back gracefully to built-in local explanations and never crashes.
+6. **Cached & cost-controlled**: Responses are cached in `.aicode_cache/explanations.json` and capped per run via `--max-ai-findings`.
 
 ---
 
@@ -93,9 +94,16 @@ aicode . -f
 # 5. Fail CI build on high/critical issues
 aicode . --ci --fail-on high
 
-# 6. List all built-in static analysis rules
+# 6. Scan only files changed in Git (or staged for commit)
+aicode . --changed
+aicode . --staged
+
+# 7. List all built-in static analysis rules
 aicode rules
 ```
+
+### Inline Suppressions
+Suppress a specific intentional line with `# aicode: ignore <RULE_ID>` (or `// aicode: ignore <RULE_ID>` in JS/TS), or `# aicode: ignore-next-line <RULE_ID>` on the line above.
 
 ### Short Flags Reference
 - `-e` = `--explain`
@@ -115,7 +123,7 @@ aicode rules
 | Command | Purpose | Example |
 |---|---|---|
 | `scan` *(default)* | Scan a file or directory for bugs, security risks, secrets, performance issues, and smells | `aicode scan .` or `aicode .` |
-| `rules` | List all 33 built-in rules, severities, categories, and `[auto-fix]` support | `aicode rules` |
+| `rules` | List all 53 built-in rules, severities, categories, and `[auto-fix]` support | `aicode rules` |
 | `cache stats` | Show the cache path and number of cached AI explanations | `aicode cache stats [--cache-dir PATH]` |
 | `cache clear` | Clear saved AI explanations from the local cache | `aicode cache clear [--cache-dir PATH]` |
 | `--help` / `-h` | Show command usage and all available flags | `aicode --help` or `aicode scan --help` |
@@ -174,3 +182,27 @@ Exit codes:
 - `2`: Invalid path or CLI usage
 
 See [.github/workflows/aicode.yml](.github/workflows/aicode.yml) for a ready-to-use GitHub Actions workflow.
+
+---
+
+## Testing & Benchmarking
+
+Run the full test suite (including the 53-rule positive/negative/edge matrix):
+
+```bash
+# macOS / Linux
+PYTHONPATH=src python -m unittest discover -s tests -v
+
+# Windows PowerShell
+$env:PYTHONPATH="src"; python -m unittest discover -s tests -v
+```
+
+Run the reproducible accuracy (Precision/Recall/F1/FPR/FNR) and performance/memory benchmark suite:
+
+```bash
+# macOS / Linux
+PYTHONPATH=src python -m benchmarks.run_benchmark
+
+# Windows PowerShell
+$env:PYTHONPATH="src"; python -m benchmarks.run_benchmark
+```

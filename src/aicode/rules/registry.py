@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from aicode.models import Category, RuleInfo, Severity
+from aicode.rules.deep_registry import DEEP_RULES
 
 RULES: dict[str, RuleInfo] = {
     # --- Hardcoded Secrets ---
@@ -65,6 +66,7 @@ RULES: dict[str, RuleInfo] = {
         explanation="A variable named like a credential (password, api_key, secret, token) is initialized with a hardcoded non-placeholder string.",
         impact="Hardcoded credentials are easily leaked via git history, forks, or error dumps and are hard to rotate.",
         fix_hint="Read the value from os.environ.get('...') or a secrets manager instead of embedding a literal string.",
+        confidence="medium",
     ),
     # --- Python Security ---
     "PY-SEC-001": RuleInfo(
@@ -221,6 +223,7 @@ RULES: dict[str, RuleInfo] = {
         explanation="Python strings are immutable, so `s += chunk` inside a loop may allocate and copy the growing string on each iteration.",
         impact="Repeated concatenation can degrade from O(n) to O(n^2) time and increase memory churn on large datasets.",
         fix_hint="Collect parts in a list and combine them once after the loop with `''.join(parts)`.",
+        confidence="medium",
     ),
     "PY-PERF-002": RuleInfo(
         rule_id="PY-PERF-002",
@@ -314,6 +317,7 @@ RULES: dict[str, RuleInfo] = {
         explanation="Using plain http:// instead of https:// transmits requests and responses without transport encryption.",
         impact="Network observers can eavesdrop on tokens/data or inject malicious content in transit.",
         fix_hint="Switch the URL scheme to https:// unless targeting local development (localhost / 127.0.0.1).",
+        confidence="medium",
     ),
     "GEN-SEC-004": RuleInfo(
         rule_id="GEN-SEC-004",
@@ -324,6 +328,7 @@ RULES: dict[str, RuleInfo] = {
         explanation="Running with debug mode enabled often exposes interactive tracebacks, internal routes, and environment metadata.",
         impact="In production, detailed error pages leak secrets, file paths, and internal logic to attackers.",
         fix_hint="Default debug mode to False and enable it only via an environment variable in local development.",
+        confidence="medium",
     ),
     "GEN-SMELL-001": RuleInfo(
         rule_id="GEN-SMELL-001",
@@ -345,7 +350,9 @@ RULES: dict[str, RuleInfo] = {
         explanation="Ad-hoc console.log() statements are commonly left behind after debugging.",
         impact="Can clutter logs and accidentally print sensitive objects in browser consoles or server logs.",
         fix_hint="Remove temporary console.log() calls or use a structured logger with configurable log levels.",
+        confidence="low",
     ),
+    **DEEP_RULES,
 }
 
 
