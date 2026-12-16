@@ -21,8 +21,8 @@ When you want plain-language guidance and concrete fix suggestions, you can enab
 ## Installation
 
 ```bash
-git clone <your-repo-url>
-cd CLIcode
+git clone https://github.com/Sayan-Official-32/CLI-Report.git
+cd CLI-Report
 pip install -e .
 aicode --version
 ```
