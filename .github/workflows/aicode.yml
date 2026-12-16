@@ -1,0 +1,25 @@
+name: aicode Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install aicode
+        run: pip install .
+      - name: Run local-first static audit
+        run: aicode scan . --ci --fail-on high --html aicode-report.html
+      - name: Upload HTML audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aicode-report
+          path: aicode-report.html
